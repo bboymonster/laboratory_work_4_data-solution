@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from models import Order, Product, User
 
@@ -13,19 +13,28 @@ class InsufficientFundsError(Exception):
 
 def create_order(session, user_id, product_id):
     with session.begin():
-        user_query = select(User).where(User.id == user_id).with_for_update()
-        user = session.scalar(user_query.execution_options(populate_existing=True))
-        if user is None:
+        if session.scalar(select(User.id).where(User.id == user_id)) is None:
             raise LookupError("Пользователь не найден")
-        product_query = select(Product).where(Product.id == product_id).with_for_update()
-        product = session.scalar(product_query.execution_options(populate_existing=True))
-        if product is None:
-            raise LookupError("Товар не найден")
-        price = product.price
-        if product.stock <= 0:
+
+        take_product = (
+            update(Product)
+            .where(Product.id == product_id, Product.stock > 0)
+            .values(stock=Product.stock - 1)
+            .returning(Product.price)
+        )
+        price = session.scalar(take_product)
+        if price is None:
+            if session.get(Product, product_id) is None:
+                raise LookupError("Товар не найден")
             raise OutOfStockError("Товара нет в наличии")
-        if user.balance < price:
+
+        debit = (
+            update(User)
+            .where(User.id == user_id, User.balance >= price)
+            .values(balance=User.balance - price)
+            .returning(User.id)
+        )
+        if session.scalar(debit) is None:
             raise InsufficientFundsError("Недостаточно средств")
-        user.balance -= price
-        product.stock -= 1
+
         session.add(Order(user_id=user_id, product_id=product_id, amount=price))
