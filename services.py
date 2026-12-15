@@ -13,10 +13,12 @@ class InsufficientFundsError(Exception):
 
 def create_order(session, user_id, product_id):
     with session.begin():
-        user = session.scalar(select(User).where(User.id == user_id).with_for_update())
+        user_query = select(User).where(User.id == user_id).with_for_update()
+        user = session.scalar(user_query.execution_options(populate_existing=True))
         if user is None:
             raise LookupError("Пользователь не найден")
-        product = session.get(Product, product_id)
+        product_query = select(Product).where(Product.id == product_id).with_for_update()
+        product = session.scalar(product_query.execution_options(populate_existing=True))
         if product is None:
             raise LookupError("Товар не найден")
         price = product.price
